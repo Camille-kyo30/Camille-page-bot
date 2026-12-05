@@ -1,0 +1,8 @@
+{
+  "botName": "Mini bot",
+  "prefix": ",",
+  "language": "fr",
+  "graphVersion": "v21.0",
+  "adminBot": [],
+  "unknownCommandMessage": true
+}
