@@ -3,7 +3,7 @@ module.exports = {
   config: {
     name: "quiz",
     version: "1.0",
-    author: "Mini bot",
+    author: "camille uchha",
     countDown: 5,
     role: 0,
     description: { fr: "Petit quiz de calcul (réponds au message du bot)" },
