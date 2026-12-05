@@ -1,11 +1,12 @@
 {
   "name": "goatbot-pagebot",
   "version": "1.0.0",
-  "description": "Fork de GoatBot pour page bot Facebook (Messenger Platform) : les commandes GoatBot tournent telles quelles",
+  "description": "Bot Facebook Messenger pour une Page, avec commandes inspirées de GoatBot",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dry": "DRY_RUN=1 node index.js"
+    "dry": "node -e \"process.env.DRY_RUN='1'; require('./index.js')\"",
+    "check": "node --check index.js && node --check Core/graph.js && node --check Core/handler.js"
   },
   "engines": {
     "node": ">=18"
