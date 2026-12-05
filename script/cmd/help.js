@@ -3,7 +3,7 @@ module.exports = {
     name: "help",
     aliases: ["aide", "menu"],
     version: "1.0",
-    author: "Mini bot",
+    author: "camille uchiha",
     countDown: 3,
     role: 0,
     description: { fr: "Affiche la liste des commandes ou le détail d'une commande", en: "Show commands list" },
