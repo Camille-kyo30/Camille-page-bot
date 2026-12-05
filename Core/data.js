@@ -1,77 +1,280 @@
 "use strict";
-// usersData / threadsData compatibles GoatBot, sauvegardés en JSON (data/users.json)
 
 const fs = require("fs");
 const path = require("path");
 const graph = require("./graph");
 
-const FILE = path.join(__dirname, "..", "data", "users.json");
-let db = {};
-try { db = JSON.parse(fs.readFileSync(FILE, "utf8")); } catch (e) { db = {}; }
+const DATA_DIR = path.join(__dirname, "..", "data");
+const USERS_FILE = path.join(DATA_DIR, "users.json");
+const THREADS_FILE = path.join(DATA_DIR, "threads.json");
 
-let timer = null;
-function save() {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    try {
-      fs.mkdirSync(path.dirname(FILE), { recursive: true });
-      fs.writeFileSync(FILE + ".tmp", JSON.stringify(db));
-      fs.renameSync(FILE + ".tmp", FILE);
-    } catch (e) { console.error("Sauvegarde impossible :", e.message); }
-  }, 300);
+let usersDb = {};
+let threadsDb = {};
+let usersTimer = null;
+let threadsTimer = null;
+
+function clone(value) {
+  return typeof structuredClone === "function"
+    ? structuredClone(value)
+    : JSON.parse(JSON.stringify(value));
 }
 
-function getPath(obj, p) {
-  return String(p).split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
-}
-function setPath(obj, p, v) {
-  const keys = String(p).split(".");
-  const last = keys.pop();
-  let o = obj;
-  for (const k of keys) { if (typeof o[k] !== "object" || o[k] === null) o[k] = {}; o = o[k]; }
-  o[last] = v;
-}
+function loadJson(filePath, fallback = {}) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
 
-async function ensure(id) {
-  id = String(id);
-  if (!db[id]) {
-    db[id] = { userID: id, name: await graph.getUserName(id), money: 0, exp: 0, data: {} };
-    save();
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : fallback;
+  } catch (error) {
+    console.error(`Impossible de lire ${filePath} :`, error.message);
+    return fallback;
   }
-  return db[id];
+}
+
+usersDb = loadJson(USERS_FILE);
+threadsDb = loadJson(THREADS_FILE);
+
+function saveJson(filePath, getData, timerName) {
+  if (timerName === "users") clearTimeout(usersTimer);
+  else clearTimeout(threadsTimer);
+
+  const timer = setTimeout(() => {
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+
+      const temporaryFile = `${filePath}.tmp`;
+      fs.writeFileSync(temporaryFile, JSON.stringify(getData(), null, 2), "utf8");
+      fs.renameSync(temporaryFile, filePath);
+    } catch (error) {
+      console.error(`Sauvegarde impossible pour ${filePath} :`, error.message);
+    }
+  }, 300);
+
+  if (timerName === "users") usersTimer = timer;
+  else threadsTimer = timer;
+}
+
+function saveUsers() {
+  saveJson(USERS_FILE, () => usersDb, "users");
+}
+
+function saveThreads() {
+  saveJson(THREADS_FILE, () => threadsDb, "threads");
+}
+
+function normalizeId(id) {
+  if (id === null || id === undefined || String(id).trim() === "") {
+    throw new TypeError("L’identifiant ne peut pas être vide");
+  }
+
+  return String(id);
+}
+
+function isSafeKey(key) {
+  return key !== "__proto__" && key !== "prototype" && key !== "constructor";
+}
+
+function getPath(object, propertyPath) {
+  if (!propertyPath) return clone(object);
+
+  return String(propertyPath)
+    .split(".")
+    .filter(Boolean)
+    .reduce((current, key) => {
+      if (current == null || typeof current !== "object" || !isSafeKey(key)) {
+        return undefined;
+      }
+
+      return current[key];
+    }, object);
+}
+
+function setPath(object, propertyPath, value) {
+  const keys = String(propertyPath).split(".").filter(Boolean);
+
+  if (keys.length === 0) {
+    throw new TypeError("Le chemin ne peut pas être vide");
+  }
+
+  if (keys.some((key) => !isSafeKey(key))) {
+    throw new Error("Chemin de propriété dangereux");
+  }
+
+  const lastKey = keys.pop();
+  let current = object;
+
+  for (const key of keys) {
+    if (
+      typeof current[key] !== "object" ||
+      current[key] === null ||
+      Array.isArray(current[key])
+    ) {
+      current[key] = {};
+    }
+
+    current = current[key];
+  }
+
+  current[lastKey] = value;
+  return object;
+}
+
+async function ensureUser(id) {
+  id = normalizeId(id);
+
+  if (!usersDb[id]) {
+    let name = "Utilisateur inconnu";
+
+    try {
+      name = await graph.getUserName(id) || name;
+    } catch (error) {
+      console.error(`Impossible de récupérer le nom de l’utilisateur ${id} :`, error.message);
+    }
+
+    usersDb[id] = {
+      userID: id,
+      name,
+      money: 0,
+      exp: 0,
+      data: {}
+    };
+
+    saveUsers();
+  }
+
+  return usersDb[id];
+}
+
+function normalizeAmount(amount) {
+  const number = Number(amount);
+
+  if (!Number.isFinite(number)) {
+    throw new TypeError("Le montant doit être un nombre valide");
+  }
+
+  return number;
 }
 
 const usersData = {
-  async get(id, p) {
-    const u = await ensure(id);
-    return p ? getPath(structuredClone(u), p) : structuredClone(u);
+  async get(id, propertyPath) {
+    const user = await ensureUser(id);
+
+    return propertyPath
+      ? getPath(user, propertyPath)
+      : clone(user);
   },
-  async set(id, value, p) {
-    const u = await ensure(id);
-    if (p) setPath(u, p, value); else Object.assign(u, value);
-    save();
-    return structuredClone(u);
+
+  async set(id, value, propertyPath) {
+    const user = await ensureUser(id);
+
+    if (propertyPath) {
+      setPath(user, propertyPath, value);
+    } else {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        throw new TypeError("La valeur doit être un objet");
+      }
+
+      for (const [key, item] of Object.entries(value)) {
+        if (isSafeKey(key)) user[key] = item;
+      }
+    }
+
+    saveUsers();
+    return clone(user);
   },
-  async getName(id) { return (await ensure(id)).name; },
-  async addMoney(id, n) { const u = await ensure(id); u.money = (u.money || 0) + Number(n); save(); return u.money; },
-  async subtractMoney(id, n) { const u = await ensure(id); u.money = (u.money || 0) - Number(n); save(); return u.money; },
-  async getAll() { return Object.values(structuredClone(db)); }
+
+  async getName(id) {
+    return (await ensureUser(id)).name;
+  },
+
+  async addMoney(id, amount) {
+    const user = await ensureUser(id);
+    user.money = normalizeAmount(user.money || 0) + normalizeAmount(amount);
+    saveUsers();
+    return user.money;
+  },
+
+  async subtractMoney(id, amount) {
+    const user = await ensureUser(id);
+    user.money = normalizeAmount(user.money || 0) - normalizeAmount(amount);
+    saveUsers();
+    return user.money;
+  },
+
+  async getAll() {
+    return clone(Object.values(usersDb));
+  }
 };
 
-// Messenger = conversations 1-à-1 : un « thread » minimal par utilisateur
-const threads = {};
 const threadsData = {
-  async get(id, p) {
-    id = String(id);
-    if (!threads[id]) threads[id] = { threadID: id, threadName: "Messenger", members: [], adminIDs: [], isGroup: false, data: {}, settings: {} };
-    return p ? getPath(threads[id], p) : threads[id];
+  async get(id, propertyPath) {
+    id = normalizeId(id);
+
+    if (!threadsDb[id]) {
+      threadsDb[id] = {
+        threadID: id,
+        threadName: "Messenger",
+        members: [],
+        adminIDs: [],
+        isGroup: false,
+        data: {},
+        settings: {}
+      };
+
+      saveThreads();
+    }
+
+    return propertyPath
+      ? getPath(threadsDb[id], propertyPath)
+      : clone(threadsDb[id]);
   },
-  async set(id, value, p) {
-    const t = await this.get(id);
-    if (p) setPath(t, p, value); else Object.assign(t, value);
-    return t;
+
+  async set(id, value, propertyPath) {
+    const thread = await this.get(id);
+
+    if (propertyPath) {
+      setPath(thread, propertyPath, value);
+    } else {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        throw new TypeError("La valeur doit être un objet");
+      }
+
+      for (const [key, item] of Object.entries(value)) {
+        if (isSafeKey(key)) thread[key] = item;
+      }
+    }
+
+    saveThreads();
+    return clone(thread);
   },
-  async getAll() { return Object.values(threads); }
+
+  async getAll() {
+    return clone(Object.values(threadsDb));
+  }
 };
+
+function saveNow() {
+  try {
+    clearTimeout(usersTimer);
+    clearTimeout(threadsTimer);
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(USERS_FILE, JSON.stringify(usersDb, null, 2), "utf8");
+    fs.writeFileSync(THREADS_FILE, JSON.stringify(threadsDb, null, 2), "utf8");
+  } catch (error) {
+    console.error("Sauvegarde finale impossible :", error.message);
+  }
+}
+
+process.on("beforeExit", saveNow);
+process.on("SIGINT", () => {
+  saveNow();
+  process.exit(0);
+});
+process.on("SIGTERM", () => {
+  saveNow();
+  process.exit(0);
+});
 
 module.exports = { usersData, threadsData };
